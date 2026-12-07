@@ -1,0 +1,11 @@
+ticket_id,created_at,channel,customer_id,message,category,intent_confidence,kb_sources,answer_confidence,resolution,escalation_reason,first_response_at,frt_seconds,resolved_at,status,csat,llm_model,llm_latency_ms,tokens_in,tokens_out
+t1,2026-12-01T10:00:00,telegram,c1,Где заказ?,order_status,0.95,KB-001,0.90,auto,,2026-12-01T10:00:10,10,2026-12-01T10:05:00,resolved,5,gpt-4o,4000,2000,200
+t2,2026-12-01T08:00:00Z,web,c2,Когда доставка?,delivery,0.90,KB-002,0.85,auto,,2026-12-01T08:00:30Z,30,2026-12-01T08:10:00Z,resolved,4,gpt-4o,5000,3000,300
+t3,2026-12-01T12:00:00,vk,c3,Статус,order_status,0.90,KB-001,0.88,auto,,2026-12-01T12:00:20,20,2026-12-01T12:15:00,resolved,,gpt-4o,4500,2500,250
+t4,2026-12-01T13:00:00,telegram,c4,Оплата,payment,0.80,KB-005,0.60,operator_approved,,2026-12-01T13:05:00,300,2026-12-01T13:20:00,resolved,4,gpt-4o,3000,2000,200
+t5,2026-12-02T10:00:00,whatsapp,c5,Размер полки,product_question,0.85,KB-007,0.55,operator_edited,,2026-12-02T10:10:00,600,2026-12-02T10:40:00,resolved,3,gpt-4o,3500,2000,200
+t6,2026-12-02T11:00:00,telegram,c6,Верните деньги,return_refund,0.92,,,escalated,refund,2026-12-02T11:00:15,15,2026-12-02T19:00:15,resolved,2,gpt-4o,5000,3000,300
+t7,2026-12-02T12:00:00,web,c7,Цвет полки,product_question,0.90,,0.92,auto,,2026-12-02T12:00:12,12,2026-12-02T12:05:12,resolved,5,gpt-4o,4000,2000,200
+t8,2026-12-02T13:00:00,telegram,c8,Доставка,delivery,0.88,KB-002,0.50,auto,,2026-12-02T13:00:25,25,2026-12-02T13:10:00,resolved,,gpt-4o,4000,2000,200
+t9,2026-12-02T14:00:00,vk,c9,Где заказ,order_status,0.90,KB-001,,operator_approved,,,,,open,,gpt-4o,,,
+t10,2026-12-02T15:00:00+03:00,telegram,c10,Жалоба,complaint,0.85,KB-009,,escalated,low_confidence,2026-12-02T15:00:20+03:00,20,,open,,gpt-4o,5000,3000,300
