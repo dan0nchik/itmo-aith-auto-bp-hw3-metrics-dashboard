@@ -134,3 +134,28 @@ def test_formatting():
     assert M.fmt_value("csat", float("nan")) == "н/д"
     assert M.fmt_delta("auto", 0.01) == "без изменений"
     assert M.fmt_delta("auto", -3.25).startswith("−3,")
+
+
+def test_oms_answer_and_pending_draft_are_not_failures():
+    """Ответ о заказе из OMS без статьи БЗ и черновик, ожидающий оператора, не считаются сбоем и автоответом."""
+    head = ",".join(M.CONTRACT_COLS) if hasattr(M, "CONTRACT_COLS") else open(FIX, encoding="utf-8").readline().strip()
+    cols = head.split(",")
+    base = {c: "" for c in cols}
+    rows = []
+    for tid, cat, kb, conf, status in [("t-oms", "order_status", "", "0.99", "open"),
+                                       ("t-draft", "other", "", "0.6", "open"),
+                                       ("t-auto", "delivery", "delivery_terms", "0.95", "resolved")]:
+        r = dict(base, ticket_id=tid, created_at="2026-12-08T10:00:00+03:00", channel="web", customer_id="c",
+                 message="m", category=cat, intent_confidence="0.95", kb_sources=kb, answer_confidence=conf,
+                 resolution="auto", first_response_at="2026-12-08T10:00:03+03:00", frt_seconds="3",
+                 resolved_at="2026-12-08T10:01:00+03:00" if status == "resolved" else "", status=status,
+                 llm_model="qwen3:1.7b", llm_latency_ms="1000", tokens_in="10", tokens_out="10")
+        rows.append(",".join(str(r[c]) for c in cols))
+    csv = io.StringIO(head + "\n" + "\n".join(rows) + "\n")
+    df, q = M.load_tickets(csv)
+    d = M.detect_failures(df, M.reference_time(df) + pd.Timedelta(minutes=30))
+    by = d.set_index("ticket_id")
+    assert not by.loc["t-oms", "is_failed"] and not by.loc["t-draft", "is_failed"]
+    assert by.loc["t-draft", "pending_review"] and not by.loc["t-draft", "auto_eff"]
+    k = M.compute_kpis(d)
+    assert k["auto"] == pytest.approx(200 / 3)  # OMS-ответ и обычный автоответ, черновик не считается

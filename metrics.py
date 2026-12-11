@@ -164,6 +164,14 @@ def clean(raw: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     df["ttr_min"] = ttr.where(~bad_ttr)
     df["resolution"] = df["resolution"].where(df["resolution"].isin(RESOLUTIONS))
     q["unknown_resolution"] = int(df["resolution"].isna().sum())
+    # Ответы о статусе заказа строятся из API OMS, а не из базы знаний: пустой kb_sources для них норма.
+    df["oms_answer"] = df["category"].eq("order_status")
+    # Агент ДЗ2 пишет resolution=auto и для первичного уведомления «передал оператору», пока черновик
+    # не обработан (status=open, уверенность ниже порога). Это работа человека, а не автоответ и не сбой.
+    df["pending_review"] = (df["resolution"].eq("auto") & df["status"].eq("open") & ~df["oms_answer"]
+                            & (df["answer_confidence"].isna() | (df["answer_confidence"] < PARAMS["CONF_THRESHOLD"])))
+    q["pending_review"] = int(df["pending_review"].sum())
+    df["auto_eff"] = df["resolution"].eq("auto") & ~df["pending_review"]
     for c in ["channel", "category", "status", "kb_sources", "escalation_reason", "llm_model",
               "error_stage", "error_message"]:
         df[c] = df[c].astype("object").where(df[c].notna(), None)
@@ -195,16 +203,17 @@ def detect_failures(df: pd.DataFrame, ref: pd.Timestamp) -> pd.DataFrame:
     p = PARAMS
     age_h = (ref - d["created_at"]).dt.total_seconds() / 3600
     d["age_h"] = age_h
-    auto = d["resolution"].eq("auto")
+    auto = d["auto_eff"] if "auto_eff" in d else d["resolution"].eq("auto")
+    kb_auto = auto & ~d["oms_answer"] if "oms_answer" in d else auto
     rules = {
         "classification": (d["category"].isna() | d["intent_confidence"].isna(),
                            "Категория или уверенность классификации не записаны"),
-        "retrieval": (auto & d["kb_sources"].isna(),
+        "retrieval": (kb_auto & d["kb_sources"].isna(),
                       "Автоответ отправлен без источника из базы знаний"),
         "generation": (d["llm_model"].isna() | d["llm_latency_ms"].isna()
                        | (d["llm_latency_ms"] > p["LLM_LATENCY_LIMIT_MS"]),
                        "LLM не вернул ответ или превышен таймаут"),
-        "self_check": (auto & (d["answer_confidence"].isna() | (d["answer_confidence"] < p["CONF_THRESHOLD"])),
+        "self_check": (kb_auto & (d["answer_confidence"].isna() | (d["answer_confidence"] < p["CONF_THRESHOLD"])),
                        "Автоответ отправлен при уверенности ниже порога"),
         "delivery": ((d["first_response_at"].isna() & (age_h * 60 > p["NO_RESPONSE_MIN"]))
                      | (auto & (d["frt"] > p["AUTO_DELAY_S"])),
@@ -236,7 +245,7 @@ def attention_queue(d: pd.DataFrame) -> pd.DataFrame:
     """Задачи для человека: сбойные обращения, где клиент не получил надёжного решения."""
     f = d[d["is_failed"]].copy()
     unresolved = f["status"].eq("open") | f["first_response_at"].isna()
-    unreviewed_auto = f["resolution"].eq("auto") & f["fail_stage"].isin(["retrieval", "self_check", "generation"])
+    unreviewed_auto = f["auto_eff"] & f["fail_stage"].isin(["retrieval", "self_check", "generation"])
     f = f[unresolved | unreviewed_auto].copy()
     f["action"] = f["fail_stage"].map(STAGE_ACTION).fillna("Разобрать сбой вручную по журналу")
     f["why"] = np.where(f["status"].eq("open"), "обращение открыто",
@@ -270,13 +279,15 @@ def compute_kpis(d: pd.DataFrame) -> dict:
     k: dict = {"n": n}
     k["frt"] = d["frt"].median() if d["frt"].notna().any() else np.nan
     k["frt_p90"] = d["frt"].quantile(0.9) if d["frt"].notna().any() else np.nan
-    k["auto"] = _pct((d["resolution"] == "auto").sum(), d["resolution"].notna().sum())
+    auto_eff = d["auto_eff"] if "auto_eff" in d else d["resolution"].eq("auto")
+    k["auto"] = _pct(auto_eff.sum(), d["resolution"].notna().sum())
+    k["pending_review"] = int(d["pending_review"].sum()) if "pending_review" in d else 0
     k["esc"] = _pct((d["resolution"] == "escalated").sum(), d["resolution"].notna().sum())
     k["csat"] = d["csat"].mean() if d["csat"].notna().any() else np.nan
     k["csat_n"] = int(d["csat"].notna().sum())
     k["csat_cov"] = _pct(d["csat"].notna().sum(), (d["status"] == "resolved").sum())
     days = d["date"].nunique()
-    human = (d["resolution"].notna() & (d["resolution"] != "auto")).sum()
+    human = (d["resolution"].notna() & ~auto_eff).sum()
     k["load"] = human / days / PARAMS["OPERATOR_SHIFTS_PER_DAY"] if days else np.nan
     k["human_per_day"] = human / days if days else np.nan
     reviewed = d["resolution"].isin(["operator_approved", "operator_edited"]).sum()
@@ -392,7 +403,8 @@ def fmt_delta(key: str, delta: float) -> str:
 def stage_checks(row: pd.Series) -> list[dict]:
     """Проверки конвейера для одного обращения: что именно на каждом этапе в журнале в порядке/нет."""
     p = PARAMS
-    auto = row["resolution"] == "auto"
+    auto = bool(row.get("auto_eff", row["resolution"] == "auto"))
+    kb_auto = auto and not bool(row.get("oms_answer", False))
     age_min = row.get("age_h", 0) * 60
     out = []
 
@@ -403,15 +415,15 @@ def stage_checks(row: pd.Series) -> list[dict]:
     add("classification", pd.notna(row["category"]) and pd.notna(row["intent_confidence"]),
         f"категория {row['category']}, уверенность {row['intent_confidence']}",
         f"category={row['category']}, intent_confidence={row['intent_confidence']}: классификация не записана")
-    add("retrieval", not (auto and pd.isna(row["kb_sources"])),
-        f"источники БЗ: {row['kb_sources'] if pd.notna(row['kb_sources']) else 'не требуются (не авто)'}",
+    add("retrieval", not (kb_auto and pd.isna(row["kb_sources"])),
+        f"источники БЗ: {row['kb_sources'] if pd.notna(row['kb_sources']) else ('ответ из API OMS' if row.get('oms_answer') else 'не требуются (не авто)')}",
         "resolution=auto, но kb_sources пусто: автоответ без источника")
     lat = row["llm_latency_ms"]
     add("generation", pd.notna(row["llm_model"]) and pd.notna(lat) and lat <= p["LLM_LATENCY_LIMIT_MS"],
         f"модель {row['llm_model']}, задержка {fmt_num(lat, 0)} мс",
         f"llm_model={row['llm_model']}, llm_latency_ms={'пусто' if pd.isna(lat) else fmt_num(lat, 0)}: нет ответа LLM или таймаут")
     ac = row["answer_confidence"]
-    add("self_check", not (auto and (pd.isna(ac) or ac < p["CONF_THRESHOLD"])),
+    add("self_check", not (kb_auto and (pd.isna(ac) or ac < p["CONF_THRESHOLD"])),
         f"answer_confidence={ac if pd.notna(ac) else 'н/д (не авто)'}, порог {p['CONF_THRESHOLD']}",
         f"resolution=auto при answer_confidence={ac if pd.notna(ac) else 'пусто'} ниже порога {p['CONF_THRESHOLD']}")
     late = pd.isna(row["first_response_at"]) and age_min > p["NO_RESPONSE_MIN"]
