@@ -129,8 +129,11 @@ c1.markdown(f"**Период:** {start:%d.%m.%Y} — {end:%d.%m.%Y} ({(end - sta
             f"**Прошлый период:** {pstart:%d.%m} — {pend:%d.%m.%Y}" + ("" if len(prev) else " (в журнале нет данных)"))
 c2.markdown(f"**Обращений в периоде:** {nfmt(len(cur))}  \n**В прошлом периоде:** {nfmt(len(prev))}")
 c3.markdown(f"**Данные актуальны на:** {ref_time:%d.%m.%Y %H:%M} (МСК), последнее событие журнала  \n"
-            f"<span style='color:{COL[fresh]};font-weight:600'>Возраст журнала {M.fmt_num(age_h, 0)} ч: "
-            f"{'свежий' if fresh == 'ok' else 'не обновлялся, проверьте выгрузку'}</span>", unsafe_allow_html=True)
+            + (f"<span style='color:{COL[fresh]};font-weight:600'>Возраст журнала {M.fmt_num(age_h, 0)} ч: "
+               f"{'свежий' if fresh == 'ok' else 'не обновлялся, проверьте выгрузку'}</span>"
+               if os.environ.get("LIVE_FEED") else
+               "<span style='color:#666'>Снимок журнала агента: выгрузка из Postgres ДЗ2, автоматически не обновляется. "
+               "В рабочем режиме (LIVE_FEED=1) здесь контролируется свежесть данных.</span>"), unsafe_allow_html=True)
 if is_demo:
     st.markdown("<div class='banner' style='background:#fff7ed;border:1px solid #fdba74'>"
                 "<b>Демо-данные.</b> Синтетический журнал (scripts/generate_sample.py), не реальные обращения. "
